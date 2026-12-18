@@ -256,7 +256,7 @@ function Controls({ state: s, live, video, full, onFull, onPanel, talkRef }: { s
         <Tool label="Photo" onClick={photo} disabled={!live} />
         <Tool label={s?.recording ? 'Stop recording' : 'Record'} on={s?.recording} disabled={!s} onClick={() => session.command(s?.recording ? 'stop-record' : 'record')} />
         <Tool label="Sounds" disabled={!s} onClick={() => onPanel('sounds')} />
-        <Tool label="Camera" disabled={!c} on={!!c && (c.torch > 0 || c.night === 'on')} onClick={() => onPanel('camera')} />
+        <Tool label="Camera" disabled={!c} on={!!c && ((c.light ?? c.torch) > 0 || c.night === 'on')} onClick={() => onPanel('camera')} />
         <Tool label={full ? 'Smaller' : 'Full screen'} onClick={onFull} />
         {!full && <Tool label="Settings" onClick={() => onPanel('settings')} />}
       </div>

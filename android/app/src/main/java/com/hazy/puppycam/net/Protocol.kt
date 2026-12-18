@@ -16,9 +16,16 @@ data class CamView(
     val facing: String = "back",
     val zoom: Float = 1f, val maxZoom: Float = 8f,
     val cx: Float = .5f, val cy: Float = .5f,
+    /** The flash step in use (0 off); follows from light. */
     val torch: Int = 0, val torchMax: Int = 0,
     /** When the light turns itself off; 0 for no timer. */
     val torchUntil: Long = 0,
+    /** The light, 0 to 100 %. Below the flash's first step it is a soft glow from the tablet's screen. */
+    val light: Int = 0,
+    /** The last light someone chose, for the quick Light button. */
+    val lastLight: Int = 50,
+    /** Turn the light off after this many minutes; 0 never. */
+    val lightMin: Int = 30,
     /** auto, on, off */
     val night: String = "auto",
     val nightActive: Boolean = false,

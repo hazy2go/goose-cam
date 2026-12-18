@@ -14,7 +14,7 @@ export async function api<T = Record<string, unknown>>(path: string, body?: unkn
   return data as T
 }
 
-export type CamView = { facing: string; zoom: number; maxZoom: number; cx: number; cy: number; torch: number; torchMax: number; night: string; nightActive: boolean; live: boolean }
+export type CamView = { facing: string; zoom: number; maxZoom: number; cx: number; cy: number; torch: number; torchMax: number; torchUntil?: number; light?: number; lastLight?: number; lightMin?: number; night: string; nightActive: boolean; live: boolean }
 export type CamSettings = { listen: boolean; threshold: number; holdMs: number; cooldownS: number; record: string; clipS: number; quality: string; soothe: string; volume: number; maxGb: number }
 export type CamState = {
   battery: number; charging: boolean; temp: number; watching: string[]; talking: string | null; recording: boolean; recSince: number; paused?: boolean; pausedBy?: string | null; pausedUntil?: number

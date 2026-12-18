@@ -161,7 +161,11 @@ class CameraService : Service() {
             onProblem = { why -> scope.launch { toast(why) } })
         source.capturerObserver.onCapturerStarted(true)
         val caps = cam.caps(view.facing)
-        s = CamState(s = saved, cam = view.copy(torch = 0, torchUntil = 0, live = false, nightActive = false, maxZoom = caps.maxZoom, torchMax = caps.torchMax), since = System.currentTimeMillis())
+        // A light that was on comes back after a restart, unless its timer ran out meanwhile.
+        val keep = view.light > 0 && (if (view.lightMin == 0) true else view.torchUntil > System.currentTimeMillis())
+        val light = if (keep) view.light else 0
+        s = CamState(s = saved, cam = view.copy(light = light, torch = flashOf(light, caps.torchMax), torchUntil = if (keep) view.torchUntil else 0,
+            live = false, nightActive = false, maxZoom = caps.maxZoom, torchMax = caps.torchMax), since = System.currentTimeMillis())
         // A pause outlasts a restart: nobody should be able to look in just because the tablet rebooted.
         prefs.getString("pause", null)?.split("|", limit = 2)?.let { p ->
             val until = p[0].toLongOrNull() ?: 0
@@ -169,6 +173,7 @@ class CameraService : Service() {
             else prefs.edit { remove("pause") }
         }
         timeUnpause()
+        lightTimer(s.cam); glow(s.cam)
         wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "puppycam:listen").apply { acquire() }
         @Suppress("DEPRECATION") // the replacement only works while the screen is on
         wifi = getSystemService(WifiManager::class.java).createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "puppycam:live").apply { setReferenceCounted(false) }
@@ -224,7 +229,7 @@ class CameraService : Service() {
     override fun onDestroy() {
         if (up) {
             up = false; current = null
-            link.stop(); mic.stop(); sounds.stop()
+            link.stop(); mic.stop(); sounds.stop(); Glow.show(this, 0f)
             val r = recorder; val id = recId; val kind = recKind; val lv = recLevel
             recorder = null
             peers.values.forEach { it.close() }; peers.clear()
@@ -247,6 +252,7 @@ class CameraService : Service() {
         val before = s
         s = f(s)
         state.value = s
+        if (before.cam.light != s.cam.light || before.cam.torchMax != s.cam.torchMax) glow(s.cam)
         if (before.watching != s.watching || before.recording != s.recording || before.cam.live != s.cam.live || before.paused != s.paused) getSystemService(NotificationManager::class.java).notify(NOTE, note())
         if (before != s || stateJob == null) stateJob = stateJob?.takeIf { it.isActive } ?: scope.launch { delay(120); pushState() }
     }
@@ -272,16 +278,19 @@ class CameraService : Service() {
             facing = patch.str("facing")?.takeIf { it == "back" || it == "front" } ?: c.facing,
             zoom = patch.num("zoom")?.toFloat()?.coerceIn(1f, c.maxZoom) ?: c.zoom,
             cx = patch.num("cx")?.toFloat()?.coerceIn(0f, 1f) ?: c.cx, cy = patch.num("cy")?.toFloat()?.coerceIn(0f, 1f) ?: c.cy,
-            torch = patch.num("torch")?.toInt()?.coerceIn(0, c.torchMax) ?: c.torch,
             night = patch.str("night")?.takeIf { it in setOf("auto", "on", "off") } ?: c.night,
         )
         if (view.facing != c.facing) cam.caps(view.facing).let { view = view.copy(zoom = 1f, cx = .5f, cy = .5f, maxZoom = it.maxZoom, torchMax = it.torchMax) }
-        // The light turns itself off after a while, so a forgotten lamp does not burn all night.
-        if (patch.num("torch") != null) {
-            val mins = patch.num("torchMin")?.toInt()?.coerceIn(0, 12 * 60) ?: 30
-            view = view.copy(torchUntil = if (view.torch > 0 && mins > 0) System.currentTimeMillis() + mins * 60_000L else 0)
-            lampOff?.cancel()
-            if (view.torchUntil > 0) lampOff = scope.launch { delay(view.torchUntil - System.currentTimeMillis()); lampOff = null; set(obj("torch" to 0)) }
+        // Older apps send a flash step; newer ones a percentage.
+        val light = patch.num("light")?.toInt()?.coerceIn(0, 100) ?: patch.num("torch")?.toInt()?.let { t -> lightOfFlash(t.coerceIn(0, c.torchMax), c.torchMax) }
+        val mins = (patch.num("lightMin") ?: patch.num("torchMin"))?.toInt()?.coerceIn(0, 12 * 60)
+        if (light != null || mins != null) {
+            val l = light ?: view.light
+            val m = mins ?: view.lightMin
+            view = view.copy(light = l, torch = flashOf(l, view.torchMax), lastLight = if (l > 0) l else view.lastLight, lightMin = m,
+                // The light turns itself off after a while, so a forgotten lamp does not burn all night.
+                torchUntil = if (l > 0 && m > 0) System.currentTimeMillis() + m * 60_000L else 0)
+            lightTimer(view)
         }
         val settings = o.copy(
             listen = patch.bool("listen") ?: o.listen,
@@ -305,6 +314,16 @@ class CameraService : Service() {
     private val quality get() = if (s.battery <= 10 && !s.charging) "saver" else s.s.quality
 
     /** Brings camera, microphone and recorder in line with the state. */
+    private fun lightTimer(v: CamView) {
+        lampOff?.cancel(); lampOff = null
+        if (v.light > 0 && v.torchUntil > 0) lampOff = scope.launch { delay(v.torchUntil - System.currentTimeMillis()); lampOff = null; set(obj("light" to 0)) }
+    }
+    /** Shows, dims or hides the screen glow to match the light. */
+    private fun glow(v: CamView) {
+        val g = glowOf(v.light, v.torchMax)
+        if (!Glow.show(this, g)) toast("The soft glow needs \"Display over other apps\" for Goose Cam on the tablet.")
+    }
+
     private fun apply() {
         if (!up) return
         trigger.threshold = s.s.threshold.toFloat(); trigger.holdMs = s.s.holdMs.toLong(); trigger.cooldownMs = s.s.cooldownS * 1000L
@@ -552,3 +571,18 @@ class CameraService : Service() {
             .setContentIntent(open).setOngoing(true).setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE).build()
     }
 }
+
+/** Light percentages: below the flash's first step, the screen glows; from there the flash steps up to its brightest. */
+private const val GLOW_TOP = 39
+fun flashOf(light: Int, max: Int): Int = when {
+    max <= 0 || light <= GLOW_TOP -> 0
+    max == 1 -> 1
+    else -> (1 + (light - GLOW_TOP - 1) * max / (100 - GLOW_TOP)).coerceIn(1, max)
+}
+fun glowOf(light: Int, max: Int): Float = when {
+    light <= 0 -> 0f
+    max <= 0 -> light / 100f
+    light <= GLOW_TOP -> light / GLOW_TOP.toFloat()
+    else -> 0f
+}
+fun lightOfFlash(t: Int, max: Int): Int = if (t <= 0 || max <= 0) 0 else if (max == 1) 100 else GLOW_TOP + 1 + (t - 1) * (100 - GLOW_TOP - 1) / (max - 1)

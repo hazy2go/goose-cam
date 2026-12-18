@@ -81,17 +81,30 @@ function Sounds({ state }: { state: CamState | null }) {
   </>
 }
 
+/** Mirrors the tablet: up to 39 % is a soft glow from its screen, from 40 % its flash in steps. */
+const flashOf = (l: number, max: number) => max <= 0 || l <= 39 ? 0 : max === 1 ? 1 : Math.min(max, Math.max(1, 1 + Math.floor((l - 40) * max / 61)))
+
+function LightControl({ c }: { c: CamState['cam'] }) {
+  const [v, setV] = useState(c.light ?? 0)
+  useEffect(() => setV(c.light ?? 0), [c.light])
+  const step = flashOf(v, c.torchMax)
+  const until = c.light && c.torchUntil ? ` On until ${clock(c.torchUntil)}.` : c.light ? ' On until you turn it off.' : ''
+  return <>
+    <Slider label="Light" value={v} onChange={setV} onChangeEnd={(n: number) => session.set_({ light: Math.round(n) })} min={0} max={100} valueDisplay="text" />
+    <p className="small muted">{v === 0 ? 'Off.' : step ? `Flash, step ${step} of ${c.torchMax}.` : 'Soft glow from the tablet\'s screen.'}{until} The tablet has no infrared, so in total darkness the light is the only way to see.</p>
+    <Choice label="Quick" value={[1, 3, 10, 25, 60, 100].includes(c.light ?? 0) ? (c.light ?? 0) : null} options={[[1, '1%'], [3, '3%'], [10, '10%'], [25, '25%'], [60, '60%'], [100, '100%']]} onPick={n => session.set_({ light: n })} />
+    <Choice label="Turn the light off after" value={c.lightMin ?? 30} options={[[30, '30 min'], [120, '2 hours'], [480, '8 hours'], [0, 'Never']]} onPick={n => session.set_({ lightMin: n })} />
+  </>
+}
+
 function CameraPanel({ state, live, video, close }: { state: CamState | null; live: boolean; video: RefObject<HTMLVideoElement | null>; close: () => void }) {
   const c = state?.cam
   if (!c) return <p className="muted">These work once the camera is online.</p>
-  const light = !c.torch ? 'off' : c.torch < c.torchMax ? 'low' : 'high'
   const pip = 'pictureInPictureEnabled' in document && document.pictureInPictureEnabled
   return <>
     <Choice label="Night view" value={c.night} options={[['auto', 'Auto'], ['on', 'Always'], ['off', 'Off']]} onPick={v => session.set_({ night: v })}
       help={c.nightActive ? 'On now. The room is dark, so the picture is brightened.' : 'Auto brightens the picture when the room gets dark.'} />
-    {c.torchMax > 0 && <Choice label="Light" value={light} options={[['off', 'Off'], ['low', 'Low'], ['high', 'High']]}
-      onPick={v => session.set_({ torch: v === 'off' ? 0 : v === 'low' ? 1 : c.torchMax })}
-      help="The tablet has no infrared, so in total darkness the light is the only way to see." />}
+    <LightControl c={c} />
     <Choice label="Which camera" value={c.facing} options={[['back', 'Back'], ['front', 'Front']]} onPick={v => session.set_({ facing: v })} />
     {pip && <div className="field">
       <span>Float the picture</span>

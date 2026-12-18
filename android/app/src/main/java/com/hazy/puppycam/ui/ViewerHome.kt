@@ -425,14 +425,14 @@ private fun Tools(s: CamState?, live: Boolean, snapper: Snapper, p: Palette, ful
     val tools = buildList<@Composable (Modifier) -> Unit> {
         add { m -> Tool(if (muted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, "Sound", on = !muted, p = p, modifier = m, description = if (muted) "Sound is off. Turn it on" else "Sound is on. Turn it off") { Viewer.mute(!muted) } }
         add { m -> Tool(Icons.Rounded.PhotoCamera, "Photo", enabled = live, p = p, modifier = m) { snapper.take?.invoke { Viewer.savePhoto(it) }; haptic.performHapticFeedback(HapticFeedbackType.LongPress) } }
-        if (c != null && c.torchMax > 0) add { m -> Tool(if (c.torch > 0) Icons.Rounded.FlashlightOn else Icons.Rounded.FlashlightOff, "Light", on = c.torch > 0, p = p, modifier = m, description = if (c.torch > 0) "Light is on. Turn it off" else "Turn on the light") {
-            // A tap gives a middle brightness for half an hour; the Camera sheet has the rest.
-            Viewer.set("torch" to if (c.torch > 0) 0 else (c.torchMax + 1) / 2, "torchMin" to 30)
+        if (c != null) add { m -> Tool(if (c.light > 0) Icons.Rounded.FlashlightOn else Icons.Rounded.FlashlightOff, if (c.light > 0) "Light ${c.light}%" else "Light", on = c.light > 0, p = p, modifier = m, description = if (c.light > 0) "Light is on at ${c.light} percent. Turn it off" else "Turn on the light at ${c.lastLight} percent") {
+            // A tap brings back the last brightness someone chose; the Camera sheet has the rest.
+            Viewer.set("light" to if (c.light > 0) 0 else c.lastLight)
         } }
         add { m -> Tool(if (rec) Icons.Rounded.Stop else Icons.Rounded.FiberManualRecord, if (rec) "Stop" else "Record", on = rec, enabled = s != null, p = p, modifier = m, description = if (rec) "Stop recording" else "Record a clip") { Viewer.command(if (rec) "stop-record" else "record") } }
         if (!full) {
             add { m -> Tool(Icons.Rounded.MusicNote, "Sounds", on = s?.sound != null, enabled = s != null, p = p, modifier = m) { open("sounds") } }
-            add { m -> Tool(Icons.Rounded.Videocam, "Camera", on = c != null && (c.night == "on" || c.nightActive || c.torch > 0), enabled = c != null, p = p, modifier = m, description = "Camera: night view, light and flip camera") { open("camera") } }
+            add { m -> Tool(Icons.Rounded.Videocam, "Camera", on = c != null && (c.night == "on" || c.nightActive || c.light > 0), enabled = c != null, p = p, modifier = m, description = "Camera: night view, light and flip camera") { open("camera") } }
         }
         add { m -> Tool(if (full) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, "Full screen", on = full, p = p, modifier = m, description = if (full) "Exit full screen" else "Full screen") { onFull() } }
         if (!full) add { m -> Tool(Icons.Rounded.Settings, "Settings", p = p, modifier = m) { open("settings") } }
@@ -644,23 +644,26 @@ private fun CameraSheet(s: CamState?) {
     Field("Night view", "Auto brightens the picture when the room gets dark. The tablet has no infrared, so in total darkness use the light.") {
         Choice(listOf("auto" to "Auto", "on" to "Always", "off" to "Off"), c.night) { Viewer.set("night" to it) }
     }
-    if (c.torchMax > 0) {
-        var mins by remember { mutableIntStateOf(30) }
-        val until = if (c.torch > 0 && c.torchUntil > 0) "On until ${clock(c.torchUntil)}." else if (c.torch > 0) "On until you turn it off." else "Off."
-        Field("Light", "The tablet's flash as a lamp. It stays on with the camera off, so the room is lit when you look in. $until") {
-            if (c.torchMax > 1) {
-                var v by remember(c.torch) { mutableFloatStateOf(c.torch.toFloat()) }
-                Slider(v, { v = it }, valueRange = 0f..c.torchMax.toFloat(), steps = c.torchMax - 1, colors = sliderColors(),
-                    onValueChangeFinished = { Viewer.set("torch" to v.roundToInt(), "torchMin" to mins) },
-                    modifier = Modifier.semantics { contentDescription = "Light brightness" })
-                Row(Modifier.fillMaxWidth()) {
-                    Text("Off", style = Type.small, color = p.muted, modifier = Modifier.weight(1f))
-                    Text("Brightest", style = Type.small, color = p.muted)
-                }
-            } else Choice(listOf(0 to "Off", 1 to "On"), c.torch) { Viewer.set("torch" to it, "torchMin" to mins) }
+    run {
+        val on = c.light > 0
+        val until = if (on && c.torchUntil > 0) "On until ${clock(c.torchUntil)}." else if (on) "On until you turn it off." else "Off."
+        Field("Light", "${if (c.torchMax > 0) "Low settings glow softly from the tablet's screen; higher ones use its flash." else "A soft glow from the tablet's screen."} It stays on with the camera off. $until") {
+            var v by remember(c.light) { mutableFloatStateOf(c.light.toFloat()) }
+            val n = v.roundToInt()
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (n == 0) "Off" else "$n%", style = Type.strong, modifier = Modifier.weight(1f))
+                Text(when { n == 0 -> ""; com.hazy.puppycam.camera.flashOf(n, c.torchMax) > 0 -> "Flash, step ${com.hazy.puppycam.camera.flashOf(n, c.torchMax)} of ${c.torchMax}"; else -> "Soft glow from the screen" }, style = Type.small, color = p.muted)
+            }
+            Slider(v, { v = it }, valueRange = 0f..100f, colors = sliderColors(),
+                onValueChangeFinished = { Viewer.set("light" to v.roundToInt()) },
+                modifier = Modifier.semantics { contentDescription = "Light, ${v.roundToInt()} percent" })
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Small steps at the bottom, where the difference matters at night.
+                for (k in listOf(1, 3, 10, 25, 60, 100)) Box(Modifier.weight(1f)) { Choice(listOf(k to "$k%"), if (c.light == k) k else -1) { Viewer.set("light" to k) } }
+            }
         }
         Field("Turn the light off after") {
-            Choice(listOf(30 to "30 min", 120 to "2 hours", 0 to "Never"), mins) { mins = it; if (c.torch > 0) Viewer.set("torch" to c.torch, "torchMin" to it) }
+            Choice(listOf(30 to "30 min", 120 to "2 hours", 480 to "8 hours", 0 to "Never"), c.lightMin) { Viewer.set("lightMin" to it) }
         }
     }
     Field("Flip camera", "Now using the ${if (c.facing == "front") "front" else "back"} camera.") {
