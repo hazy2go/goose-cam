@@ -1,0 +1,8 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Goose, the dog this camera watches, drawn as the bird the name comes from. -->
+    <group android:translateX="7.125" android:translateY="11.625" android:scaleX="0.1875" android:scaleY="0.1875">
+        <path android:fillColor="#1D1614" android:pathData="M120 450 C112 372 150 334 172 306 C190 282 190 244 180 208 C170 170 172 124 198 98 C218 72 258 66 276 88 L338 106 C346 110 344 120 334 121 L274 124 C256 136 238 146 232 174 C226 206 238 240 256 266 C280 300 340 326 368 368 C388 400 388 432 380 450 Z" />
+        <path android:fillColor="#F7EFE6" android:pathData="M206 120 C212 104 234 104 242 116 L268 124 C258 136 246 146 236 156 C224 160 208 152 204 140 C201 132 202 126 206 120 Z" />
+        <path android:fillColor="#F7EFE6" android:pathData="M244.5 94 A7.5 7.5 0 1 0 259.5 94 A7.5 7.5 0 1 0 244.5 94 Z" />
+    </group>
+</vector>

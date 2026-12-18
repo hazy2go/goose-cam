@@ -1,0 +1,9 @@
+<resources>
+    <color name="ground">#120D0B</color>
+    <color name="coral">#EF8B7B</color>
+    <style name="Theme.PuppyCam" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/ground</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>
