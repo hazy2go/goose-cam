@@ -27,21 +27,25 @@ import kotlinx.coroutines.launch
 class Glow : ComponentActivity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        setShowWhenLocked(true); setTurnScreenOn(true)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        window.insetsController?.apply { hide(WindowInsets.Type.systemBars()); systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE }
-        lifecycleScope.launch {
-            level.collect { g ->
-                if (g <= 0f) { finish(); return@collect }
-                // Squared, so the bottom of the slider is very dark: 1% is barely a glow.
-                window.attributes = window.attributes.apply { screenBrightness = (0.004f + 0.996f * g * g).coerceIn(0.004f, 1f) }
+        // It shares a process with the camera, so nothing in here may ever crash it: any failure just closes the glow.
+        try {
+            setShowWhenLocked(true); setTurnScreenOn(true)
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            lifecycleScope.launch {
+                level.collect { g ->
+                    if (g <= 0f) { finish(); return@collect }
+                    // Squared, so the bottom of the slider is very dark: 1% is barely a glow.
+                    window.attributes = window.attributes.apply { screenBrightness = (0.004f + 0.996f * g * g).coerceIn(0.004f, 1f) }
+                }
             }
-        }
-        setContent {
-            val g by level.collectAsState()
-            val k = 0.12f + 0.88f * g
-            Box(Modifier.fillMaxSize().background(Color(1f * k, 0.72f * k, 0.45f * k)))
-        }
+            setContent {
+                val g by level.collectAsState()
+                val k = 0.12f + 0.88f * g
+                Box(Modifier.fillMaxSize().background(Color(1f * k, 0.72f * k, 0.45f * k)))
+            }
+            // Only once the content is set does the window have a decor view to hide the bars on.
+            runCatching { window.insetsController?.apply { hide(WindowInsets.Type.systemBars()); systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE } }
+        } catch (e: Exception) { android.util.Log.e("PuppyCam", "glow", e); level.value = 0f; finish() }
     }
 
     @Deprecated("Back on the tablet itself turns the glow off.")
@@ -55,8 +59,7 @@ class Glow : ComponentActivity() {
             level.value = g
             if (g <= 0f || was > 0f) return true
             if (!Settings.canDrawOverlays(ctx)) return false
-            ctx.startActivity(Intent(ctx, Glow::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
-            return true
+            return runCatching { ctx.startActivity(Intent(ctx, Glow::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)) }.isSuccess
         }
     }
 }
