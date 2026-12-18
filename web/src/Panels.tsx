@@ -33,7 +33,7 @@ export function Player({ clip, url, close }: { clip: Clip; url: string; close: (
     <Dialog isOpen onOpenChange={o => { if (!o) close() }} variant="fullscreen">
       <DialogHeader title={`${clock(clip.at)}, ${ago(clip.at)}`} onOpenChange={close}
         endContent={<Button label="Save" onClick={() => fetch(url).then(r => r.blob()).then(b => share(b, `GooseCam-${clip.id}.mp4`))} />} />
-      <video className="player" src={url} controls playsInline ref={v => { v?.play().catch(() => {}) }} />
+      <video className="player" src={url} controls playsInline autoPlay />
     </Dialog>
   )
 }

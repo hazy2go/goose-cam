@@ -113,7 +113,11 @@ class Recorder(private val file: File, private val egl: EglBase.Context, private
             if (i == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                 val t = muxer!!.addTrack(c.outputFormat)
                 if (isVideo) vTrack = t else aTrack = t
-                if (vTrack >= 0 && aTrack >= 0 && !started) { muxer!!.start(); started = true }
+                if (vTrack >= 0 && aTrack >= 0 && !started) {
+                    muxer!!.start(); started = true
+                    // Frames before this were dropped, the first keyframe with them; without a new one the clip opens grey.
+                    runCatching { video?.setParameters(android.os.Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) }) }
+                }
             } else if (i >= 0) {
                 if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0 && started) muxer!!.writeSampleData(if (isVideo) vTrack else aTrack, c.getOutputBuffer(i)!!, info)
                 c.releaseOutputBuffer(i, false)

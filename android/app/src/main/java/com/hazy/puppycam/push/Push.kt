@@ -47,7 +47,7 @@ class Push : PushService() {
             .setContentTitle(m.str("title")).setContentText(m.str("body"))
             .setWhen(m.num("at")?.toLong() ?: System.currentTimeMillis()).setShowWhen(true)
             .setCategory(Notification.CATEGORY_ALARM).setAutoCancel(true)
-            .setContentIntent(go(10, Intent(this, MainActivity::class.java).putExtra("live", true)))
+            .setContentIntent(go(10, Intent(this, MainActivity::class.java).putExtra("live", true).putExtra("key", App.it.intentKey)))
         if (kind == "noise") {
             n.addAction(Notification.Action.Builder(null, "Play soft noise", PendingIntent.getBroadcast(this, 12, Intent(this, HushReceiver::class.java), PendingIntent.FLAG_IMMUTABLE)).build())
             n.addAction(Notification.Action.Builder(null, "Mute for an hour", PendingIntent.getBroadcast(this, 11, Intent(this, MuteReceiver::class.java), PendingIntent.FLAG_IMMUTABLE)).build())
@@ -89,7 +89,7 @@ class HushReceiver : BroadcastReceiver() {
                 .fold({ "Playing soft noise at home for 10 minutes." }, { it.message ?: "The camera could not be reached." })
             ctx.getSystemService(NotificationManager::class.java).notify(20, Notification.Builder(ctx, App.CH_CAMERA)
                 .setSmallIcon(R.drawable.ic_goose).setColor(ctx.getColor(R.color.coral)).setContentTitle("Goose Cam").setContentText(said)
-                .setContentIntent(PendingIntent.getActivity(ctx, 10, Intent(ctx, MainActivity::class.java).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("live", true), PendingIntent.FLAG_IMMUTABLE))
+                .setContentIntent(PendingIntent.getActivity(ctx, 10, Intent(ctx, MainActivity::class.java).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("live", true).putExtra("key", App.it.intentKey), PendingIntent.FLAG_IMMUTABLE))
                 .setTimeoutAfter(60_000).setAutoCancel(true).build())
             done.finish()
         }

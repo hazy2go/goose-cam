@@ -17,8 +17,9 @@ const SECURITY = {
   'permissions-policy': 'camera=(), geolocation=(), microphone=(self)', 'cross-origin-opener-policy': 'same-origin',
 }
 
-// Only the Cloudflare Tunnel on this machine can reach the port, so its header is trustworthy.
-const ipOf = (req: IncomingMessage) => String(req.headers['cf-connecting-ip'] ?? req.socket.remoteAddress)
+// Only the Cloudflare Tunnel on this machine can reach the port, so its header is trustworthy; from anywhere else it is ignored.
+const loopback = (a = '') => a === '::1' || a.startsWith('127.') || a.startsWith('::ffff:127.')
+const ipOf = (req: IncomingMessage) => String((loopback(req.socket.remoteAddress) && req.headers['cf-connecting-ip']) || req.socket.remoteAddress)
 
 function toRequest(req: IncomingMessage, body?: Buffer<ArrayBuffer>): Request {
   const headers = new Headers()

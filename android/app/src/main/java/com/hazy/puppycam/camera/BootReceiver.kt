@@ -21,7 +21,7 @@ class BootReceiver : BroadcastReceiver() {
     companion object {
         /** A camera may only start while the app is visible, so open the app; without that permission, ask with a notification. */
         fun resume(ctx: Context) {
-            val open = Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("resume", true)
+            val open = Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("resume", true).putExtra("key", App.it.intentKey)
             if (Settings.canDrawOverlays(ctx)) { ctx.startActivity(open); return }
             ctx.getSystemService(NotificationManager::class.java).notify(3, Notification.Builder(ctx, App.CH_STATUS)
                 .setSmallIcon(R.drawable.ic_goose).setContentTitle("Goose Cam is off").setContentText("The tablet restarted. Tap to turn the camera back on.")

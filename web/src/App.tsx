@@ -13,7 +13,13 @@ const Player = lazy(() => loadPanels().then(m => ({ default: m.Player })))
 export default function App() {
   const [phase, setPhase] = useState<'checking' | 'in' | 'out'>('checking')
   const s = useSession()
-  useEffect(() => { api('/api/me').then(() => setPhase('in'), () => setPhase('out')) }, [])
+  useEffect(() => {
+    // Only a real "please sign in" shows the sign-in screen; no signal or a server restart is tried again.
+    let wait = 1000, t = 0
+    const check = () => api('/api/me').then(() => setPhase('in'), (e: any) => { if (e.status === 401) setPhase('out'); else { t = window.setTimeout(check, wait); wait = Math.min(wait * 2, 15_000) } })
+    check()
+    return () => clearTimeout(t)
+  }, [])
   useEffect(() => { if (s.signedOut) setPhase('out') }, [s.signedOut])
   if (phase === 'checking') return <main className="center"><p className="muted">Opening Goose Cam</p></main>
   if (phase === 'out') return <Suspense fallback={<main className="center" />}><Login onIn={() => { session.snap.signedOut = false; setPhase('in') }} /></Suspense>
@@ -229,7 +235,7 @@ function useEdges(ref: RefObject<HTMLElement | null>) {
     el.addEventListener('scroll', mark, { passive: true })
     const ro = new ResizeObserver(mark); ro.observe(el)
     return () => { el.removeEventListener('scroll', mark); ro.disconnect() }
-  })
+  }, [ref])
 }
 
 function Controls({ state: s, live, video, full, onFull, onPanel, talkRef }: { state: CamState | null; live: boolean; video: RefObject<HTMLVideoElement | null>; full: boolean; onFull: () => void; onPanel: (p: Panel) => void; talkRef: RefObject<HTMLButtonElement | null> }) {

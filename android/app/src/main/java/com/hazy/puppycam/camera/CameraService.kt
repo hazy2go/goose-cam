@@ -32,6 +32,7 @@ import com.hazy.puppycam.net.num
 import com.hazy.puppycam.net.obj
 import com.hazy.puppycam.net.str
 import com.hazy.puppycam.rtc.Rtc
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -81,7 +82,8 @@ class CameraService : Service() {
             set(v) = App.it.getSharedPreferences("camera", MODE_PRIVATE).edit { putBoolean("wanted", v) }
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    // A failed disk write or a clip deleted mid-transfer must never take the camera down with it.
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, e -> Log.e("PuppyCam", "camera task", e) })
     private lateinit var link: Link
     private lateinit var rtc: Rtc
     private lateinit var cam: CamSource
@@ -245,7 +247,7 @@ class CameraService : Service() {
         val before = s
         s = f(s)
         state.value = s
-        if (before.watching != s.watching || before.recording != s.recording || before.cam.live != s.cam.live) getSystemService(NotificationManager::class.java).notify(NOTE, note())
+        if (before.watching != s.watching || before.recording != s.recording || before.cam.live != s.cam.live || before.paused != s.paused) getSystemService(NotificationManager::class.java).notify(NOTE, note())
         if (before != s || stateJob == null) stateJob = stateJob?.takeIf { it.isActive } ?: scope.launch { delay(120); pushState() }
     }
     private fun pushState() { if (!leaving) link.send("t" to "state", "state" to json.encodeToJsonElement(s)) }
@@ -256,7 +258,9 @@ class CameraService : Service() {
         val pct = i.getIntExtra(BatteryManager.EXTRA_LEVEL, 0) * 100 / i.getIntExtra(BatteryManager.EXTRA_SCALE, 100).coerceAtLeast(1)
         val plugged = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
         val was = s.battery
-        update { it.copy(battery = pct, charging = plugged, temp = i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10f) }
+        val temp = i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) / 10f
+        // The battery broadcast fires on every tenth of a degree; only a real change is worth sending to every viewer.
+        if (pct != s.battery || plugged != s.charging || kotlin.math.abs(temp - s.temp) >= 1f) update { it.copy(battery = pct, charging = plugged, temp = temp) }
         if (plugged) { if (batteryTold != 101) batteryTold = 101 }
         else for (mark in listOf(5, 15)) if (pct <= mark && batteryTold > mark) { batteryTold = mark; link.send("t" to "alert", "kind" to "battery", "pct" to pct); break }
         if ((was > 10) != (pct > 10)) apply()
@@ -314,8 +318,8 @@ class CameraService : Service() {
             camOff?.cancel(); camOff = null
             if (!s.cam.live) { cam.start(); wifi.acquire(); update { it.copy(cam = it.cam.copy(live = true)) } }
         } else if (s.cam.live && camOff == null) camOff = scope.launch {
-            // A short grace period, so a quick reconnect does not restart the camera.
-            delay(2500); camOff = null
+            // A short grace period, so a quick reconnect does not restart the camera. A pause closes it at once.
+            if (!s.paused) delay(2500); camOff = null
             cam.stop(); if (wifi.isHeld) wifi.release()
             update { it.copy(cam = it.cam.copy(live = false, nightActive = false)) }
         }
@@ -442,9 +446,15 @@ class CameraService : Service() {
     }
 
     // ---- messages
+    private var viewerIds = emptySet<String>()
     private fun onMessage(m: JsonObject) {
         val from = m.str("from")
         when (m.str("t")) {
+            "hello", "presence" -> (m["viewers"] as? kotlinx.serialization.json.JsonArray)?.let { list ->
+                viewerIds = list.mapNotNull { (it as? JsonObject)?.str("id") }.toSet()
+                // A call whose viewer is gone from the server (signed out, removed) ends after a short grace, even if peer to peer it still works.
+                for (id in peers.keys.filter { it !in viewerIds }) scope.launch { delay(25_000); if (id !in viewerIds) drop(id) }
+            }
             "watch" -> from?.let { watch(it, m.str("by") ?: m.str("name") ?: "Someone", m.bool("media") != false) }
             "answer" -> { val p = peers[from] ?: return; val sdp = m.str("sdp") ?: return; scope.launch { runCatching { p.answer(sdp, m.str("call")) }.onFailure { Log.w("PuppyCam", "answer", it); drop(p.id) } } }
             "ice" -> m.child("candidate")?.let { c -> peers[from]?.ice(IceCandidate(c.str("sdpMid") ?: "", c.num("sdpMLineIndex")?.toInt() ?: 0, c.str("candidate") ?: return), m.str("call")) }
@@ -537,8 +547,8 @@ class CameraService : Service() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val who = s.watching.distinct()
         return Notification.Builder(this, App.CH_CAMERA).setSmallIcon(R.drawable.ic_goose).setColor(getColor(R.color.coral))
-            .setContentTitle(when { who.isNotEmpty() -> "${who.joinToString(" and ")} watching"; s.recording -> "Recording"; else -> "Goose Cam is on" })
-            .setContentText(if (s.cam.live) "Camera and microphone are on" else if (s.s.listen) "Listening for loud noises. Camera is off until someone looks in." else "Camera is off until someone looks in.")
+            .setContentTitle(when { s.paused -> "Goose Cam is paused"; who.isNotEmpty() -> "${who.joinToString(" and ")} watching"; s.recording -> "Recording"; else -> "Goose Cam is on" })
+            .setContentText(if (s.paused) "Camera and microphone are off for everyone." else if (s.cam.live) "Camera and microphone are on" else if (s.s.listen) "Listening for loud noises. Camera is off until someone looks in." else "Camera is off until someone looks in.")
             .setContentIntent(open).setOngoing(true).setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE).build()
     }
 }

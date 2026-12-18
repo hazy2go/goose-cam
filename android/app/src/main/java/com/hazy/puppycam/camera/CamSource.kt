@@ -112,8 +112,9 @@ class CamSource(
                 if (Build.VERSION.SDK_INT >= 33 && lampLevels(c) > 1) cm.turnOnTorchWithStrengthLevel(id, torch.coerceIn(1, lampLevels(c)))
                 else cm.setTorchMode(id, true)
                 lampOn = true
-            } else if (lampOn && !filming) { cm.setTorchMode(id, false); lampOn = false }
-            else if (filming && facing == "back") lampOn = false
+            } else if (lampOn && (!filming || facing != "back")) { cm.setTorchMode(id, false); lampOn = false }
+            // Filming with the back camera: the session owns the flash and turns it off with its own request.
+            else if (filming) lampOn = false
         } catch (e: Exception) {
             // Right after the camera closes the flash can still be busy for a moment.
             if (retry > 0) h.postDelayed({ lamp(retry - 1) }, 400) else Log.w(TAG, "lamp", e)

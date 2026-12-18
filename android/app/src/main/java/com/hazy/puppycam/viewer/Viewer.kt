@@ -145,7 +145,8 @@ object Viewer {
         val p = pc; pc = null
         video.value = null; remoteAudio = null; sender = null; files?.unregisterObserver(); files = null; early.clear()
         waiting?.let { failDownload() }
-        if (p != null) { if (tell) link.send("t" to "leave"); p.dispose() }
+        // The tablet forgets our sound meter along with the call; ask for it again.
+        if (p != null) { if (tell) { link.send("t" to "leave"); if (visible) link.send("t" to "levels", "on" to true) }; p.dispose() }
         myVoice?.dispose(); myVoice = null
         ctx.getSystemService(AudioManager::class.java).abandonAudioFocusRequest(focus)
     }
@@ -153,6 +154,8 @@ object Viewer {
     private suspend fun accept(sdp: String, c: String?) {
         val r = rtc ?: Rtc(ctx).also { rtc = it }
         val ice = App.it.account.iceServers()
+        // A newer offer arrived while we waited: that one wins, and this one must not touch its connection.
+        if (c != callId) return
         pc?.dispose(); pc = null
         lateinit var self: PeerConnection
         self = r.factory.createPeerConnection(r.config(ice), object : PeerEvents() {
@@ -162,6 +165,7 @@ object Viewer {
         }) ?: return
         pc = self
         self.setRemote(SessionDescription(SessionDescription.Type.OFFER, sdp))
+        if (pc !== self) return
         for (t in self.transceivers) when (val track = t.receiver.track()) {
             is VideoTrack -> video.value = track
             is AudioTrack -> { remoteAudio = track; sender = t; t.direction = RtpTransceiver.RtpTransceiverDirection.SEND_RECV; volume() }
@@ -244,11 +248,14 @@ object Viewer {
                 known.value = true
                 m.num("cameraSeen")?.toLong()?.takeIf { it > 0 }?.let { cameraSeen.value = it }
                 (m["state"] as? JsonObject)?.let { state.value = decodeState(it) }
+                camId = m.str("cam")
                 camera(m.bool("cameraOnline") == true)
             }
-            "presence" -> camera(m.bool("cameraOnline") == true)
+            "presence" -> camera(m.bool("cameraOnline") == true, m.str("cam"))
             "state" -> m.child("state")?.let { o ->
                 // Ignore echoes while a slider is still moving, so it does not jump back.
+                // The server drops level requests during a pause; ask again once it ends.
+                if (state.value?.paused == true && decodeState(o)?.paused == false) link.send("t" to "levels", "on" to true)
                 if (SystemClock.elapsedRealtime() - lastPatch > 600) state.value = decodeState(o)
                 if (decodeState(o)?.paused == true && wantLive) stop()
                 else scope.launch { delay(650); if (SystemClock.elapsedRealtime() - lastPatch > 600) state.value = decodeState(o) }
@@ -275,8 +282,11 @@ object Viewer {
             "busy" -> { toasts.tryEmit(if (m.str("why") == "paused") "The camera is paused." else "Too many people are watching already."); stop() }
         }
     }
-    private fun camera(on: Boolean) {
-        val was = cameraOnline.value
+    private var camId: String? = null
+    private fun camera(on: Boolean, cam: String? = camId) {
+        // A tablet that reconnects quickly never looks offline, but it forgot who wanted levels and clips.
+        val fresh = cam != camId; camId = cam
+        val was = cameraOnline.value && !fresh
         cameraOnline.value = on
         if (on || was) cameraSeen.value = System.currentTimeMillis()
         if (on && !was) { link.send("t" to "levels", "on" to true); link.send("t" to "clips"); tries = 0; if (wantLive && call.value != Call.LIVE) watch() }

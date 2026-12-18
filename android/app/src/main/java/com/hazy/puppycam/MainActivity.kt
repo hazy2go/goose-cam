@@ -63,8 +63,11 @@ class MainActivity : ComponentActivity() {
     }
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); handle(i) }
     private fun handle(i: Intent) {
-        if (i.getBooleanExtra("resume", false)) { i.removeExtra("resume"); setShowWhenLocked(true); setTurnScreenOn(true) }
-        if (i.getBooleanExtra("live", false)) { i.removeExtra("live"); Viewer.watch() }
+        // Only our own notifications carry the key; another app cannot open live view or wake the screen.
+        val ours = i.getStringExtra("key") == App.it.intentKey
+        if (ours && i.getBooleanExtra("resume", false) && App.it.account.role == "camera") { setShowWhenLocked(true); setTurnScreenOn(true) }
+        if (ours && i.getBooleanExtra("live", false) && App.it.account.role == "viewer") Viewer.watch()
+        i.removeExtra("resume"); i.removeExtra("live"); i.removeExtra("key")
     }
     override fun onStart() {
         super.onStart(); started = true

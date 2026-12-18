@@ -33,7 +33,7 @@ class ApiError(val code: Int, message: String) : IOException(message)
 /** Who this device is signed in as. The token is encrypted with a key that never leaves the device's keystore. */
 class Account(ctx: Context) {
     private val prefs = ctx.getSharedPreferences("account", Context.MODE_PRIVATE)
-    val http: OkHttpClient = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).build()
+    val http: OkHttpClient = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).callTimeout(25, TimeUnit.SECONDS).build()
 
     var server: String
         get() = prefs.getString("server", null) ?: BuildConfig.SERVER

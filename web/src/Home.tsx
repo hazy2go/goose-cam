@@ -45,10 +45,12 @@ export function Header({ s, online, camOn, seen, events }: { s: CamState | null;
     : ['All quiet at home', last ? `Nothing loud for ${span(now - last)}.` : 'Nothing loud so far.']
   const alarm = noisy || !online || !camOn || !s || s.paused
   return (
-    <header className="head" role="status">
+    <header className="head">
+      {/* Read out when the situation changes, not each minute the wording does. */}
+      <span className="visually-hidden" role="status">{title}</span>
       <Goose pulse={noisy} />
       <div className="head-text">
-        <h1 className={alarm ? 'hot-text' : undefined}>{title}</h1>
+        <h1 className={alarm ? 'hot-text' : undefined} aria-hidden="true">{title}</h1>
         <p className="small muted">{sub}</p>
       </div>
       {camOn && s && s.battery > 0 && <span className={!s.charging && s.battery <= 15 ? 'small hot-text' : 'small muted'} aria-label={`Tablet battery ${s.battery}%${s.charging ? ', charging' : ''}`}>{s.battery}%{s.charging ? ' charging' : ''}</span>}
@@ -59,7 +61,9 @@ export function Header({ s, online, camOn, seen, events }: { s: CamState | null;
 /** The last day at a glance: every loud moment as a mark, taller when louder. */
 export function DayStrip({ events }: { events: Event[] }) {
   const now = useMinute()
-  const day = events.filter(e => e.kind === 'noise' && now - e.at >= 0 && now - e.at < DAY)
+  // An event can be newer than this minute's clock, or the phone's clock can run behind: never leave it out.
+  const end = Math.max(now, ...events.map(e => e.at))
+  const day = events.filter(e => e.kind === 'noise' && end - e.at < DAY)
   const said = day.length === 0 ? 'Nothing loud' : day.length === 1 ? '1 loud moment' : `${day.length} loud moments`
   return (
     <div className="block">
@@ -67,12 +71,12 @@ export function DayStrip({ events }: { events: Event[] }) {
       <svg className="strip" viewBox="0 0 1000 64" preserveAspectRatio="none" role="img" aria-label={`${said} in the last 24 hours`}>
         {[250, 500, 750].map(x => <line key={x} x1={x} x2={x} y1={8} y2={56} className="strip-rule" vectorEffect="non-scaling-stroke" />)}
         {day.map(e => {
-          const x = 10 + 980 * (1 - (now - e.at) / DAY)
+          const x = 10 + 980 * (1 - (end - e.at) / DAY)
           const h = 48 * ((Math.min(50, Math.max(0, (e.level ?? 50) - 50)) / 50) * 0.75 + 0.25)
           return <line key={e.id} x1={x} x2={x} y1={56} y2={56 - h} className="strip-mark" vectorEffect="non-scaling-stroke" />
         })}
       </svg>
-      <div className="row small muted"><span>{clock(now - DAY)}</span><span>{clock(now - DAY / 2)}</span><span>Now</span></div>
+      <div className="row small muted"><span>{clock(end - DAY)}</span><span>{clock(end - DAY / 2)}</span><span>Now</span></div>
     </div>
   )
 }
@@ -101,7 +105,7 @@ export function ClipCards({ state, clips, loaded, more, download, open }: { stat
                     <span className="small">{download?.id === c.id ? `Loading ${Math.round(download.part * 100)}%` : `${clock(c.at)}, ${ago(c.at)}`}</span>
                   </span>
                 </button>
-                <button className={confirm === c.id ? 'link hot-text' : 'link'} onClick={() => confirm === c.id ? session.deleteClip(c.id) : setConfirm(c.id)}>{confirm === c.id ? 'Tap again to delete' : 'Delete'}</button>
+                <button className={confirm === c.id ? 'link hot-text' : 'link'} aria-label={confirm === c.id ? `Tap again to delete the clip from ${clock(c.at)}` : `Delete the clip from ${clock(c.at)}`} onClick={() => confirm === c.id ? session.deleteClip(c.id) : setConfirm(c.id)}>{confirm === c.id ? 'Tap again to delete' : 'Delete'}</button>
               </li>
             )
           })}

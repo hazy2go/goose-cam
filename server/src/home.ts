@@ -25,7 +25,7 @@ const OFFLINE_GRACE = 3 * 60_000
 const LEAVE_GRACE = 20_000
 const NOISE_PUSH_GAP = 5 * 60_000
 /** A phone that has not said where it is for this long no longer keeps alerts quiet. */
-const PRESENCE_TTL = 12 * 3600_000
+const PRESENCE_TTL = 3600_000
 /** What a notification button or a widget may ask of the camera without a live connection. */
 const HTTP_COMMANDS = new Set(['play', 'stop-sound'])
 
@@ -87,6 +87,7 @@ export class Home {
     const have = this.get('password')
     if (have) return have
     if (!this.env.setupPassword) throw new HttpError(503, 'No password has been set on the server yet.')
+    if (this.env.setupPassword.length < 12) throw new HttpError(503, 'The server\'s SETUP_PASSWORD is too short; use at least 12 characters.')
     return hashPassword(this.env.setupPassword)
   }
 
@@ -124,7 +125,8 @@ export class Home {
       }
       case 'GET /api/ice': return Response.json({ iceServers: await this.iceServers() })
       case 'GET /api/events': return Response.json({
-        events: this.all('SELECT data FROM events ORDER BY at DESC LIMIT 100').map(r => JSON.parse(r.data as string)),
+        // The whole last day, for the 24-hour strip, and at least the last 100.
+        events: this.all('SELECT data FROM events WHERE at>? OR id IN (SELECT id FROM events ORDER BY at DESC LIMIT 100) ORDER BY at DESC LIMIT 1000', Date.now() - DAY).map(r => JSON.parse(r.data as string)),
       })
       case 'DELETE /api/events': this.run('DELETE FROM events'); return Response.json({ ok: true })
       case 'POST /api/logout': {
@@ -193,14 +195,18 @@ export class Home {
     const now = Date.now()
     this.run('DELETE FROM fails WHERE at<?', now - 15 * 60_000)
     const count = (q: string, ...a: string[]) => this.all(q, ...a)[0].n as number
-    // The per-address limit stops guessing; the global one is high so strangers cannot lock the owners out.
-    if (count('SELECT COUNT(*) n FROM fails WHERE ip=?', ip) >= 6 || count('SELECT COUNT(*) n FROM fails') >= 300) {
+    // Counted per network, not per address: one IPv6 home or phone has billions of addresses to rotate through.
+    const net = netOf(ip)
+    // A network someone has signed in from before skips the global limit, so a flood of strangers cannot lock the owners out.
+    const known = this.all('SELECT 1 FROM kv WHERE k=?', `net:${net}`).length > 0
+    if (count('SELECT COUNT(*) n FROM fails WHERE ip=?', net) >= 6 || (!known && count('SELECT COUNT(*) n FROM fails') >= 300)) {
       throw new HttpError(429, 'Too many wrong passwords. Try again in 15 minutes.')
     }
     // Nothing is awaited between the check above and this line, so parallel guesses cannot slip past the limit.
-    this.run('INSERT INTO fails VALUES (?,?)', ip, now)
+    this.run('INSERT INTO fails VALUES (?,?)', net, now)
     if (!await verifyPassword(password, await this.passwordHash())) throw new HttpError(401, 'That password is not right.')
-    this.run('DELETE FROM fails WHERE ip=?', ip)
+    this.run('DELETE FROM fails WHERE ip=?', net)
+    this.put(`net:${net}`, String(now))
 
     const token = b64url(random(32))
     const cleanName = String(name ?? '').replace(/[\p{C}<>]/gu, '').trim().slice(0, 30) || 'Someone'
@@ -274,7 +280,8 @@ export class Home {
   private sockets(role?: Role) { return [...this.conns].filter(c => c.ws.readyState === 1 && (!role || c.role === role)) }
   private camera() { return this.sockets('camera').at(-1) }
   private presence() {
-    return { cameraOnline: !!this.camera(), viewers: this.sockets('viewer').map(({ id, name }) => ({ id, name })) }
+    // `cam` changes whenever the tablet reconnects, so viewers know to ask again for levels and clips.
+    return { cameraOnline: !!this.camera(), cam: this.camera()?.id ?? null, viewers: this.sockets('viewer').map(({ id, name }) => ({ id, name })) }
   }
   private send(c: Conn, m: object) { c.ws.send(JSON.stringify(m)) }
   private broadcast(m: object, role?: Role) { const s = JSON.stringify(m); for (const c of this.sockets(role)) c.ws.send(s) }
@@ -394,6 +401,7 @@ export class Home {
     if (!this.conns.delete(c)) return
     const cam = this.camera()
     if (c.role === 'viewer') {
+      clearTimeout(this.leaving.get(c.id))
       if (!c.replaced) this.leaving.set(c.id, setTimeout(() => {
         this.leaving.delete(c.id)
         const now = this.camera()

@@ -7,6 +7,11 @@ import com.hazy.puppycam.net.Account
 
 class App : Application() {
     lateinit var account: Account; private set
+    /** A secret our own notifications put in their intents, so other apps cannot open live view through ours. */
+    val intentKey: String by lazy {
+        val prefs = getSharedPreferences("app", MODE_PRIVATE)
+        prefs.getString("intentKey", null) ?: java.util.UUID.randomUUID().toString().also { prefs.edit().putString("intentKey", it).apply() }
+    }
 
     override fun onCreate() {
         super.onCreate()

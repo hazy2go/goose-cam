@@ -60,8 +60,9 @@ class Session {
     window.addEventListener('pagehide', this.leaving)
     // With alerts already allowed, tell home about this phone again: it may have forgotten it (a password change, a new server).
     if (this.snap.me) pushState(this.snap.me.vapidKey)
-    window.addEventListener('online', () => { if (!this.snap.online) { this.wsTries = 0; this.open() } })
+    window.addEventListener('online', this.back)
   }
+  private back = () => { if (this.running && !this.snap.online) { this.wsTries = 0; this.open() } }
 
   /** iOS freezes timers in the background, so the talk lease would never be released: let go at once. */
   private leaving = () => { this.talk(false); this.stopMic() }
@@ -74,7 +75,13 @@ class Session {
     } else {
       clearTimeout(this.hideTimer)
       if (!this.ws || this.ws.readyState > 1) { this.wsTries = 0; this.open() }
-      else if (this.wantLive && this.snap.call === 'idle') this.watch()
+      else {
+        // iOS can hand back a socket that still says open but died while the app slept: prove it, or start a new one.
+        const ws = this.ws, asked = Date.now()
+        this.pongAt = 0; ws.send('ping')
+        setTimeout(() => { if (this.ws === ws && this.pongAt < asked && this.running) { this.wsTries = 0; this.open() } }, 3000)
+        if (this.wantLive && this.snap.call === 'idle') this.watch()
+      }
     }
   }
 
@@ -88,7 +95,7 @@ class Session {
       this.wsTries = 0; this.set({ online: true })
       this.pinger = window.setInterval(() => { if (pongDue) return ws.close(); pongDue = true; ws.send('ping') }, 30_000)
     }
-    ws.onmessage = e => { pongDue = false; if (e.data !== 'pong') try { this.message(JSON.parse(e.data)) } catch { /* ignore */ } }
+    ws.onmessage = e => { pongDue = false; this.pongAt = Date.now(); if (e.data !== 'pong') try { this.message(JSON.parse(e.data)) } catch { /* ignore */ } }
     ws.onclose = e => {
       if (this.ws !== ws) return
       clearInterval(this.pinger)
@@ -103,7 +110,12 @@ class Session {
   }
   private send(m: Msg) { if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(m)) }
 
-  private out() { this.running = false; this.ws?.close(); this.hangUp(); this.stopMic(); this.set({ signedOut: true, me: null }) }
+  private pongAt = 0
+  private out() {
+    this.running = false; clearTimeout(this.wsTimer); clearInterval(this.pinger)
+    const ws = this.ws; this.ws = null; ws?.close()
+    this.hangUp(); this.stopMic(); this.set({ signedOut: true, me: null })
+  }
   /** After changing alert settings on the server. */
   setMe(p: Partial<Me>) { if (this.snap.me) this.set({ me: { ...this.snap.me, ...p } }) }
 
@@ -134,7 +146,11 @@ class Session {
     const pc = this.pc
     this.pc = null; this.audio = null; this.files = null; this.early = []; this.callId = null
     if (this.waiting) this.failDownload()
-    if (pc) { if (tell) this.send({ t: 'leave' }); pc.close() }
+    if (pc) {
+      if (tell) this.send({ t: 'leave' }); pc.close()
+      // The tablet forgets our sound meter along with the call; ask for it again.
+      if (tell && this.running) this.send({ t: 'levels', on: true })
+    }
     this.set({ stream: null })
   }
 
@@ -231,9 +247,11 @@ class Session {
 
   private message(m: Msg) {
     switch (m.t) {
-      case 'hello': this.set({ known: true, state: m.state ?? this.snap.state }); this.camera(!!m.cameraOnline, m.cameraSeen); this.greet(); break
-      case 'presence': this.camera(!!m.cameraOnline, m.cameraSeen); break
+      case 'hello': this.set({ known: true, state: m.state ?? this.snap.state }); this.camId = m.cam ?? null; this.camera(!!m.cameraOnline, m.cameraSeen); this.greet(); break
+      case 'presence': this.camera(!!m.cameraOnline, m.cameraSeen, m.cam); break
       case 'state': {
+        // The server drops level requests during a privacy pause; ask again once it ends.
+        if (this.snap.state?.paused && m.state && !m.state.paused) this.send({ t: 'levels', on: true })
         const apply = () => { if (Date.now() - this.lastPatch > 600) this.set({ state: m.state }) }
         if (Date.now() - this.lastPatch > 600) apply(); else setTimeout(apply, 650)
         break
@@ -263,8 +281,12 @@ class Session {
       case 'busy': this.say(m.why === 'paused' ? 'The camera is paused.' : 'Too many people are watching already.'); this.stop(); break
     }
   }
-  private camera(on: boolean, seen?: number) {
-    const was = this.snap.cameraOnline
+  private camId: string | null = null
+  private camera(on: boolean, seen?: number, cam?: string | null) {
+    // A tablet that reconnects quickly never looks offline, but it forgot who wanted levels and clips.
+    const fresh = cam !== undefined && cam !== this.camId
+    if (cam !== undefined) this.camId = cam
+    const was = this.snap.cameraOnline && !fresh
     // The server notes "offline" a few minutes after the tablet actually went away.
     // Any alert from the camera proves it was there at that moment.
     const gone = this.snap.events.find(e => e.kind === 'offline')
@@ -298,8 +320,14 @@ class Session {
       this.set({ download: { id: c.id, part: 0 } })
       if (this.files?.readyState === 'open') this.ask()
       else if (!this.pc) { this.dataOnly = true; this.send({ t: 'watch', media: false }) }
-      setTimeout(() => { if (this.waiting === c.id && this.got === 0) { this.failDownload(); this.say('The clip didn’t arrive. Check that the tablet is online and try again.') } }, 20_000)
+      this.stall(c.id)
     })
+  }
+  private stallTimer = 0
+  /** Gives up when nothing arrives for 20 seconds, at the start or halfway through. */
+  private stall(id: string) {
+    clearTimeout(this.stallTimer)
+    this.stallTimer = window.setTimeout(() => { if (this.waiting === id) { this.failDownload(); this.say('The clip didn’t arrive. Check that the tablet is online and try again.') } }, 20_000)
   }
   private ask() { if (this.waiting) this.files?.send(JSON.stringify({ get: this.waiting })) }
   private openFiles(d: RTCDataChannel) {
@@ -313,7 +341,7 @@ class Session {
     const id = this.waiting
     if (!id) return
     if (typeof data !== 'string') {
-      this.parts.push(data); this.got += data.byteLength
+      this.parts.push(data); this.got += data.byteLength; this.stall(id)
       const part = this.got / this.total
       if (part - (this.snap.download?.part ?? 0) > 0.02) this.set({ download: { id, part } })
       return

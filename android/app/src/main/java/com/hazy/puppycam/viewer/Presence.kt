@@ -76,9 +76,12 @@ object Presence {
         override fun onReceive(ctx: Context, i: Intent) {
             if (!auto) return
             val net = i.getParcelableExtra(ConnectivityManager.EXTRA_NETWORK, Network::class.java)
+            val cm = ctx.getSystemService(ConnectivityManager::class.java)
+            val wifi = net?.let { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) } == true
             val done = goAsync()
-            // Asked over the network that just came up, so Wi-Fi is checked even before the phone switches to it.
-            CoroutineScope(Dispatchers.IO).launch { check(net); done.finish() }
+            // Wi-Fi is asked over itself, even before the phone switches to it. Anything else goes the phone's normal way:
+            // mobile data stays up beside Wi-Fi, and asking over it at home would say "away".
+            CoroutineScope(Dispatchers.IO).launch { check(if (wifi) net else null); done.finish() }
         }
     }
 }

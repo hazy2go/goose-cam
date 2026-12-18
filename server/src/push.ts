@@ -55,7 +55,7 @@ export async function encrypt(sub: Subscription, payload: string): Promise<Uint8
 
 /** Returns false when the subscription is gone and should be forgotten. */
 export async function sendPush(sub: Subscription, payload: object, vapid: Vapid, subject: string): Promise<boolean> {
-  const res = await fetch(sub.endpoint, {
+  const res = await fetch(sub.endpoint, { redirect: 'error',
     method: 'POST',
     headers: {
       authorization: await vapidHeader(sub.endpoint, vapid, subject),

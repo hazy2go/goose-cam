@@ -181,7 +181,7 @@ button:focus-visible, .tool:focus-visible, .talk:focus-visible { outline: 2px so
 .strip { width: 100%; height: 64px; display: block; border-radius: var(--radius-card); background: var(--color-paper-2); }
 .strip-rule { stroke: var(--color-rule); stroke-width: 1; }
 .strip-mark { stroke: var(--color-accent-2); stroke-width: 4; stroke-linecap: round; }
-.cards { list-style: none; margin: 0; padding: 0 0 var(--space-2xs); display: grid; grid-auto-flow: column; grid-auto-columns: min(232px, 72%); gap: var(--space-sm);
+.cards { list-style: none; margin: 0; padding: var(--space-2xs) var(--space-2xs) var(--space-xs); margin-inline: calc(-1 * var(--space-2xs)); display: grid; grid-auto-flow: column; grid-auto-columns: min(232px, 72%); gap: var(--space-sm);
   overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none; }
 .cards::-webkit-scrollbar { display: none; }
 .card { display: grid; gap: var(--space-3xs); scroll-snap-align: start; min-width: 0; }
